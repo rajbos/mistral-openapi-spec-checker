@@ -133,21 +133,20 @@ def describe(operation):
     return html.escape(" ".join(str(description).split()))
 
 
-def render(old_spec, new_spec):
-    new = operations(new_spec)
-    if old_spec is None:
-        return ("# Initial OpenAPI baseline\n\n"
-                "The current specification has been saved as the baseline. "
-                "Future releases will describe endpoint changes.\n")
+RELEASE_BODY_LIMIT = 120000
+FULL_NOTES_ASSET = "release-notes.md"
 
+
+def changes(old_spec, new_spec):
+    new = operations(new_spec)
     old = operations(old_spec)
     sections = {"Added": [], "Changed": [], "Removed": []}
     for key in sorted(old.keys() | new.keys()):
         before, after = old.get(key), new.get(key)
         if before is None:
-            category, entry = "Added", after
+            category, entry, fields = "Added", after, []
         elif after is None:
-            category, entry = "Removed", before
+            category, entry, fields = "Removed", before, []
         else:
             before_refs = referenced_components(old_spec, before)
             after_refs = referenced_components(new_spec, after)
@@ -157,26 +156,82 @@ def render(old_spec, new_spec):
                 continue
             category, entry = "Changed", after
         path, method = key
-        operation = entry["operation"]
-        lines = [f"### `{method} {API}{path}`",
-                 f"{describe(operation)}",
-                 f"[Documentation]({documentation(operation)})"]
-        if category == "Changed":
-            shown = [
-                f"- `{html.escape(field).replace('`', '&#96;')}`: "
-                f"`{value_summary(before_value)}` → `{value_summary(after_value)}`"
-                for field, before_value, after_value in fields[:20]
-            ]
-            if len(fields) > 20:
-                shown.append(f"- and {len(fields) - 20} more changed fields")
-            lines.append("Changed fields:\n" + "\n".join(shown))
-        sections[category].append("\n\n".join(lines))
+        sections[category].append((method, path, entry["operation"], fields))
+    return sections
+
+
+def format_entry(method, path, operation, fields, category, compact):
+    heading = f"### `{method} {API}{path}`"
+    link = f"[Documentation]({documentation(operation)})"
+    if compact:
+        suffix = f" · {len(fields)} changed field(s)" if category == "Changed" else ""
+        return f"{heading}\n{link}{suffix}"
+    lines = [heading, describe(operation), link]
+    if category == "Changed":
+        shown = [
+            f"- `{html.escape(field).replace('`', '&#96;')}`: "
+            f"`{value_summary(before_value)}` → `{value_summary(after_value)}`"
+            for field, before_value, after_value in fields[:20]
+        ]
+        if len(fields) > 20:
+            shown.append(f"- and {len(fields) - 20} more changed fields")
+        lines.append("Changed fields:\n" + "\n".join(shown))
+    return "\n\n".join(lines)
+
+
+def format_notes(sections, compact=False, limit=None, preamble=""):
+    header = "# Mistral API changes\n\n" + preamble
+    blocks = []
+    for name, entries in sections.items():
+        if not entries:
+            continue
+        blocks.append([f"## {name}"] + [
+            format_entry(*entry, name, compact) for entry in entries
+        ])
+    if limit is None:
+        return header + "\n\n".join("\n\n".join(block) for block in blocks) + "\n"
+
+    # Keep whole entries until the limit is reached, then say how many were left out.
+    reserve = 200  # room for the omission note
+    text, omitted = header, 0
+    for block in blocks:
+        heading = block[0]
+        for part in block[1:]:
+            addition = ("" if text == header else "\n\n") + (f"{heading}\n\n" if heading else "") + part
+            if omitted or len(text) + len(addition) + reserve > limit:
+                omitted += 1
+                continue
+            text += addition
+            heading = None
+    if omitted:
+        text += (f"\n\n_…and {omitted} more endpoint(s) not listed here; "
+                 f"see the attached `{FULL_NOTES_ASSET}`._")
+    return text + "\n"
+
+
+def render(old_spec, new_spec):
+    if old_spec is None:
+        operations(new_spec)
+        return ("# Initial OpenAPI baseline\n\n"
+                "The current specification has been saved as the baseline. "
+                "Future releases will describe endpoint changes.\n")
+    sections = changes(old_spec, new_spec)
     if not any(sections.values()):
         return ""
-    return "# Mistral API changes\n\n" + "\n\n".join(
-        f"## {name}\n\n" + "\n\n".join(entries)
-        for name, entries in sections.items() if entries
-    ) + "\n"
+    return format_notes(sections)
+
+
+def release_body(old_spec, new_spec, limit=RELEASE_BODY_LIMIT):
+    """Notes that fit a GitHub release body, or None when the full notes already fit."""
+    full = render(old_spec, new_spec)
+    if len(full) <= limit:
+        return None
+    sections = changes(old_spec, new_spec)
+    counts = ", ".join(f"{len(entries)} {name.lower()}" for name, entries in sections.items())
+    preamble = (f"{counts} endpoint(s). These notes are too long for a release, so "
+                f"descriptions and changed fields are only in the attached "
+                f"`{FULL_NOTES_ASSET}`.\n\n")
+    return format_notes(sections, compact=True, limit=limit, preamble=preamble)
 
 
 def main():
@@ -184,10 +239,17 @@ def main():
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--current", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--release-body", type=Path,
+                        help="write notes that fit a GitHub release body here when "
+                             "the full notes are too long")
     args = parser.parse_args()
     current = load_spec(args.current)
     previous = load_spec(args.previous) if args.previous else None
     args.output.write_text(render(previous, current), encoding="utf-8")
+    if args.release_body:
+        body = release_body(previous, current)
+        if body is not None:
+            args.release_body.write_text(body, encoding="utf-8")
 
 
 if __name__ == "__main__":

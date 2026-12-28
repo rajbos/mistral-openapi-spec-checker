@@ -49,7 +49,8 @@ jobs:
           fi
           python check_openapi.py "${previous[@]}" \
             --current "$RUNNER_TEMP/mistral-current/openapi.yaml" \
-            --output "$RUNNER_TEMP/release-notes.md"
+            --output "$RUNNER_TEMP/release-notes.md" \
+            --release-body "$RUNNER_TEMP/release-body.md"
           {
             echo "## Mistral OpenAPI check"
             echo "- Fetched https://docs.mistral.ai/openapi.yaml"
@@ -77,10 +78,18 @@ jobs:
             exit 0
           fi
           tag="mistral-openapi-$(date -u +%Y%m%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" "$RUNNER_TEMP/mistral-current/openapi.yaml" \
+          # GitHub limits release bodies to 125000 characters. When the notes are
+          # longer, the checker writes a shorter body and the full notes are attached.
+          notes="$RUNNER_TEMP/release-notes.md"
+          assets=("$RUNNER_TEMP/mistral-current/openapi.yaml")
+          if [[ -s "$RUNNER_TEMP/release-body.md" ]]; then
+            notes="$RUNNER_TEMP/release-body.md"
+            assets+=("$RUNNER_TEMP/release-notes.md")
+          fi
+          gh release create "$tag" "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Mistral API update $(date -u +%Y-%m-%d)" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+            --notes-file "$notes"
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
           {
             echo "- **Result:** published release [\`$tag\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)"
@@ -95,7 +104,7 @@ jobs:
             echo
             echo "<details><summary>Release notes</summary>"
             echo
-            cat "$RUNNER_TEMP/release-notes.md"
+            cat "$notes"
             echo
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"

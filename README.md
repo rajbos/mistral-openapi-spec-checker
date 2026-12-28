@@ -23,7 +23,10 @@ The first successful run publishes a baseline release. Later runs publish only
 when operations are added, removed, or changed, including changes to their
 referenced local schemas, path settings, servers, and effective security schemes.
 Each release lists the HTTP method, API URL, description, documentation link, and
-changed fields (up to 20 per endpoint). Documentation links use an operation's
+changed fields (up to 20 per endpoint). GitHub limits release notes to 125,000
+characters. When a release would exceed that, its notes list only the endpoints
+and documentation links (and, if still too long, as many endpoints as fit), and the full
+notes are attached as `release-notes.md`. Documentation links use an operation's
 Mistral `externalDocs` URL when available; otherwise they use its first tag to
 link to the API reference group, or the API reference if no tag is present.
 Removed endpoints link to their former documentation, which may no longer exist.
@@ -40,12 +43,14 @@ To compare snapshots locally:
 
 ```sh
 python -m pip install -r requirements.txt
-python check_openapi.py --previous old.yaml --current new.yaml --output notes.md
+python check_openapi.py --previous old.yaml --current new.yaml --output notes.md \
+  --release-body body.md
 python -m unittest discover -s tests -v
 ```
 
 Omit `--previous` to generate baseline notes. An empty notes file means no
-endpoint changes were found.
+endpoint changes were found. `body.md` is only written when `notes.md` is too
+long for a release body.
 
 ## Workflow dependency lockfile
 

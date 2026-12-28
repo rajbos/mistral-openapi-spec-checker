@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_openapi import load_spec, render
+from check_openapi import load_spec, release_body, render
 
 
 def spec():
@@ -102,6 +102,25 @@ class CheckerTests(unittest.TestCase):
         old["paths"]["/v1/chat/completions"]["post"]["security"] = []
         current["paths"]["/v1/chat/completions"]["post"]["security"] = []
         self.assertEqual("", render(old, current))
+
+    def test_long_notes_are_condensed_for_release_body(self):
+        old = spec()
+        current = copy.deepcopy(old)
+        for index in range(300):
+            current["paths"][f"/v1/added/{index}"] = {"get": {"description": "x" * 500}}
+        current["paths"]["/v1/chat/completions"]["post"]["description"] = "New description"
+        full = render(old, current)
+        self.assertIsNone(release_body(old, current, limit=len(full)))
+        body = release_body(old, current, limit=40000)
+        self.assertLessEqual(len(body), 40000)
+        self.assertIn("300 added, 1 changed, 0 removed", body)
+        self.assertNotIn("x" * 500, body)
+        self.assertIn("`GET https://api.mistral.ai/v1/added/0`", body)
+        self.assertIn("1 changed field(s)", body)
+        body = release_body(old, current, limit=5000)
+        self.assertLessEqual(len(body), 5000)
+        self.assertIn("more endpoint(s) not listed here", body)
+        self.assertIn("release-notes.md", body)
 
     def test_invalid_spec_and_references_fail(self):
         with tempfile.TemporaryDirectory() as directory:
